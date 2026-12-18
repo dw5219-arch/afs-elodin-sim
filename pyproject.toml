@@ -1,0 +1,14 @@
+[project]
+name = "afs-elodin-sim"
+version = "0.1.0"
+requires-python = ">=3.13,<3.14"  # Elodin needs 3.13; 3.14's lazy annotations break its archetypes
+dependencies = [
+    "elodin>=0.16.2",
+    "numpy>=2.5.5",
+    "polars>=2.2.0",
+]
+
+[dependency-groups]
+dev = [
+    "matplotlib>=3.11.2",
+]

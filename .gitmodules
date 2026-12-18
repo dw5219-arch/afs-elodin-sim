@@ -1,0 +1,3 @@
+[submodule "afselec"]
+	path = afselec
+	url = https://github.com/rice-eclipse/AFSElec.git
