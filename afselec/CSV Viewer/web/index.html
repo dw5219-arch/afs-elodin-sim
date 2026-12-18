@@ -1,0 +1,74 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>AFS Flight Data Viewer</title>
+<link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'><path d='M16 2 C20 8 21 14 21 22 L11 22 C11 14 12 8 16 2Z' fill='%232a78d6'/><path d='M11 18 L6 26 L11 24Z M21 18 L26 26 L21 24Z' fill='%23eb6834'/></svg>">
+<link rel="stylesheet" href="css/app.css">
+<script type="importmap">
+{ "imports": { "three": "https://cdn.jsdelivr.net/npm/three@0.187.0/build/three.module.js",
+               "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.187.0/examples/jsm/" } }
+</script>
+</head>
+<body>
+<header>
+  <div id="menubar" class="menubar"></div>
+  <div id="toolbar" class="toolbar"></div>
+</header>
+<main>
+  <aside id="side">
+    <section class="side-box" id="files-box">
+      <div class="side-head">Flights</div>
+      <div id="files"></div>
+      <div id="file-tools"></div>
+      <div id="time-panel"></div>
+    </section>
+    <section class="side-box grow-box" id="cols-box">
+      <div class="side-head">Columns</div>
+      <input id="col-filter" type="search" placeholder="Filter columns…">
+      <div id="columns"></div>
+    </section>
+    <section class="side-box" id="readout-box">
+      <div class="side-head">Readout</div>
+      <div id="readout"></div>
+    </section>
+  </aside>
+  <div id="splitter" title="Drag to resize"></div>
+  <section id="graphs">
+    <div id="overview"></div>
+    <div id="stack"></div>
+    <div id="empty">
+      <h2>AFS Flight Data Viewer</h2>
+      <p class="loading">Loading Python in your browser… (first visit downloads ~30 MB, then it is cached)</p>
+      <p class="loaded">Drop CSV logs here, or</p>
+      <button class="primary">Open CSV…</button>
+      <p class="muted small">Files are read inside this page. Nothing is uploaded.</p>
+    </div>
+  </section>
+</main>
+<footer>
+  <span id="status-mode"></span>
+  <span id="status-cursor"></span>
+  <span id="status-msg" class="grow"></span>
+  <span id="version" class="muted"></span>
+</footer>
+<script type="module">
+  import { App } from "./js/app.js";
+  const app = new App();
+  window.app = app;
+  app.start();
+  // sidebar splitter
+  const side = document.getElementById("side"), sp = document.getElementById("splitter");
+  const w = localStorage.getItem("afsviewer.sideW");
+  if (w) side.style.width = w + "px";
+  sp.addEventListener("mousedown", (e) => {
+    e.preventDefault();
+    const x0 = e.clientX, w0 = side.offsetWidth;
+    const move = (ev) => { side.style.width = Math.max(200, Math.min(700, w0 + ev.clientX - x0)) + "px"; };
+    const up = () => { removeEventListener("mousemove", move); removeEventListener("mouseup", up); localStorage.setItem("afsviewer.sideW", side.offsetWidth); };
+    addEventListener("mousemove", move); addEventListener("mouseup", up);
+  });
+</script>
+</body>
+</html>

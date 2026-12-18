@@ -1,0 +1,10 @@
+# RFM95W LoRa radio driver (Pico SDK, PIO SPI). Link with: target_link_libraries(<target> RFM95W)
+add_library(RFM95W INTERFACE)
+target_sources(RFM95W INTERFACE ${CMAKE_CURRENT_LIST_DIR}/RFM95W.cpp)
+target_include_directories(RFM95W INTERFACE ${CMAKE_CURRENT_LIST_DIR})
+target_link_libraries(RFM95W INTERFACE pico_stdlib hardware_pio hardware_clocks)
+
+# Optional bench test. Link with: target_link_libraries(<target> RFM95W_test)
+add_library(RFM95W_test INTERFACE)
+target_sources(RFM95W_test INTERFACE ${CMAKE_CURRENT_LIST_DIR}/RFM95W_test.cpp)
+target_link_libraries(RFM95W_test INTERFACE RFM95W)

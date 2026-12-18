@@ -1,0 +1,10 @@
+Code/.vscode/launch.json
+Code/.vscode/tasks.json
+IndividualFolders/Brian Dai/.DS_Store
+IndividualFolders/Brian Dai/.DS_Store
+
+# macOS folder metadata
+.DS_Store
+# KiCad lock and crash-recovery files
+~*.lck
+_autosave-*

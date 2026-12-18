@@ -1,0 +1,824 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>AFS Ground Station</title>
+<!--
+  Web port of GroundStationDisplay (Dear PyGui). Single file, no external dependencies,
+  so it works offline at a launch site.
+  Serial access uses the Web Serial API: Chrome or Edge only, served from https:// or http://localhost.
+  Run locally:  python -m http.server 8000   (from this folder)  ->  http://localhost:8000
+-->
+<style>
+  :root {
+    --bg: #0f0f10;
+    --panel: #18181b;
+    --panel-border: #2c2c31;
+    --frame: #232328;
+    --text: #e6e6e6;
+    --muted: #a0a0a0;
+    --btn: #2a4a73;
+    --btn-hover: #35609a;
+    --red: #b43232;
+    --red-hover: #dc3c3c;
+    --green: #288c3c;
+    --grey: #464646;
+    --c-green: #00ff00;
+    --c-cyan: #00ffff;
+    --c-sky: #00c8ff;
+    --c-amber: #ffc800;
+    --c-alert: #ff3232;
+  }
+  * { box-sizing: border-box; }
+  html, body { height: 100%; margin: 0; }
+  body {
+    background: var(--bg); color: var(--text);
+    font: 13px/1.4 "Cascadia Mono", Consolas, "SF Mono", Menlo, monospace;
+    display: flex; flex-direction: column; gap: 6px; padding: 8px;
+    min-height: 700px;
+  }
+  .panel {
+    background: var(--panel); border: 1px solid var(--panel-border); border-radius: 4px;
+    padding: 8px 10px;
+  }
+  .top { display: flex; gap: 6px; flex-wrap: wrap; }
+  .top > .panel { display: flex; flex-direction: column; gap: 6px; justify-content: center; min-height: 105px; }
+  #p-ctl { flex: 0 0 auto; }
+  #p-state { flex: 0 0 auto; }
+  #p-link { flex: 1 1 300px; }
+  .row { display: flex; gap: 6px; align-items: center; flex-wrap: wrap; }
+  .col { display: flex; flex-direction: column; gap: 6px; }
+  button, select {
+    font: inherit; color: var(--text); border: 1px solid transparent; border-radius: 3px;
+    padding: 4px 10px; height: 26px;
+  }
+  select { background: var(--frame); border-color: var(--panel-border); }
+  select:focus { outline: 1px solid var(--btn-hover); }
+  button { background: var(--btn); cursor: pointer; }
+  button:hover { background: var(--btn-hover); }
+  button:focus-visible { outline: 2px solid var(--c-sky); outline-offset: 1px; }
+  button.red { background: var(--red); } button.red:hover { background: var(--red-hover); }
+  button:disabled, button:disabled:hover { background: var(--grey); color: #828282; cursor: not-allowed; }
+  .label { color: var(--muted); }
+  .hidden { display: none !important; }
+  .v { font-variant-numeric: tabular-nums; }
+
+  .lamps { display: flex; gap: 6px; flex-wrap: wrap; }
+  .lamp {
+    width: 88px; height: 26px; border-radius: 3px; display: flex; align-items: center; justify-content: center;
+    background: var(--grey); color: var(--text); font-size: 12px; user-select: none;
+  }
+  .lamp.green { background: var(--green); }
+  .lamp.red { background: var(--red); }
+  .kv { display: grid; grid-template-columns: auto auto; gap: 2px 8px; align-content: start; }
+
+  .plots {
+    flex: 1 1 auto; min-height: 360px;
+    display: grid; grid-template-columns: repeat(3, 1fr); grid-template-rows: 1fr 1fr; gap: 6px;
+  }
+  .plot { position: relative; padding: 0; overflow: hidden; }
+  .plot canvas { position: absolute; inset: 0; width: 100%; height: 100%; display: block; }
+
+  .bottom { flex: 0 0 150px; display: flex; gap: 6px; min-height: 0; }
+  #inspector { flex: 0 1 900px; overflow: auto; }
+  .insp { display: flex; gap: 25px; flex-wrap: wrap; margin-top: 4px; }
+  .insp .grp { display: grid; grid-template-columns: auto auto auto; gap: 0 8px; }
+  .insp .val { color: var(--c-cyan); text-align: right; min-width: 8ch; font-variant-numeric: tabular-nums; }
+  #msg_panel { flex: 1 1 300px; display: flex; flex-direction: column; min-width: 0; }
+  #txt_messages { flex: 1; overflow-y: auto; white-space: pre-wrap; word-break: break-word; margin-top: 4px; }
+
+  .banner { background: #4a1616; border: 1px solid var(--red); padding: 8px 12px; border-radius: 4px; }
+
+  /* Modal */
+  .overlay { position: fixed; inset: 0; background: rgba(0,0,0,.6); display: flex; align-items: center; justify-content: center; z-index: 10; }
+  .modal { background: var(--panel); border: 1px solid #44444c; border-radius: 6px; min-width: 440px; max-width: 92vw; box-shadow: 0 10px 40px rgba(0,0,0,.6); }
+  .modal h2 { margin: 0; font-size: 13px; font-weight: 600; padding: 8px 12px; background: #24324a; border-radius: 6px 6px 0 0; }
+  .modal .body { padding: 12px; display: flex; flex-direction: column; gap: 10px; }
+  #portList { display: flex; flex-direction: column; gap: 4px; }
+  #portList button { text-align: left; width: 100%; }
+</style>
+</head>
+<body>
+
+<div id="unsupported" class="banner hidden">
+  This browser doesn't support the Web Serial API. Open this page in <b>Chrome</b> or <b>Edge</b>
+  (served from https:// or http://localhost). Demo mode still works.
+</div>
+
+<!-- ======================= CONTROL DECK ======================= -->
+<div class="top">
+  <div class="panel" id="p-ctl">
+    <div class="row">
+      <span>Dashboard View:</span>
+      <span id="txt_pause_indicator" class="hidden" style="color:var(--c-alert)">[STREAM PAUSED]</span>
+      <span style="flex:1; min-width:20px"></span>
+      <span id="txt_active_port" style="color:var(--c-amber)">Port: UNINITIALIZED</span>
+    </div>
+    <div class="row">
+      <div class="col">
+        <div class="row">
+          <select id="sel_window" style="width:140px"></select>
+          <button id="btn_reset" class="red" style="width:65px">Reset</button>
+        </div>
+        <div class="row">
+          <button id="btn_pause" style="width:130px">Pause Stream</button>
+          <button id="btn_save" style="width:110px">Save Flight</button>
+          <button id="btn_save_log" style="width:90px" title="Download every line received since connecting">Save Log</button>
+        </div>
+      </div>
+      <span style="width:12px"></span>
+      <button id="btn_change_port" style="height:36px; width:110px">Change Port</button>
+    </div>
+  </div>
+
+  <div class="panel" id="p-state">
+    <div class="row" style="font-size:14px">
+      <span class="label">Flight State:</span>
+      <span id="txt_state" style="color:var(--c-green)">NO DATA</span>
+      <span style="width:15px"></span>
+      <span class="label">T+</span>
+      <span id="txt_tplus" class="v" style="color:var(--c-amber)">-</span>
+    </div>
+    <div class="lamps" id="lamps"></div>
+    <div id="txt_flags_hint" class="label" style="min-height:18px"></div>
+  </div>
+
+  <div class="panel" id="p-link">
+    <div class="row" style="gap:30px; align-items:flex-start">
+      <div class="kv">
+        <span id="txt_link" style="grid-column: span 2; color:var(--c-alert)">LINK: NO DATA</span>
+        <span class="label">RSSI:</span><span id="txt_rssi" class="v" style="color:var(--c-sky)">- dBm</span>
+        <span class="label">SNR:</span><span id="txt_snr" class="v" style="color:var(--c-amber)">- dB</span>
+      </div>
+      <div class="kv">
+        <span class="label">Packets/s:</span><span id="txt_rate" class="v" style="color:var(--c-cyan)">-</span>
+        <span class="label">Lost:</span><span id="txt_lost" class="v" style="color:var(--c-cyan)">-</span>
+        <span class="label">Received:</span><span id="txt_received" class="v" style="color:var(--c-cyan)">0</span>
+      </div>
+    </div>
+  </div>
+</div>
+
+<!-- ======================= PLOTS (2 x 3) ======================= -->
+<div class="plots" id="plots"></div>
+
+<!-- ======================= LOWER ROW ======================= -->
+<div class="bottom">
+  <div class="panel" id="inspector">
+    <span style="color:var(--c-amber)">LATEST TELEMETRY PACKET</span>
+    <div class="insp" id="insp"></div>
+  </div>
+  <div class="panel" id="msg_panel">
+    <span style="color:var(--c-amber)">MESSAGES</span>
+    <div id="txt_messages"></div>
+  </div>
+</div>
+
+<!-- ======================= PORT MODAL ======================= -->
+<div class="overlay hidden" id="port_modal">
+  <div class="modal" role="dialog" aria-modal="true" aria-labelledby="port_title">
+    <h2 id="port_title">Connect to the Ground Station</h2>
+    <div class="body">
+      <div style="color:var(--c-amber)">Select the ground station Pico's serial port:</div>
+      <div id="portList"></div>
+      <div class="row">
+        <button id="btn_pick_port" style="width:180px">Select Serial Port…</button>
+        <button id="btn_demo" style="width:180px">Demo Mode (simulated)</button>
+        <button id="btn_port_close" style="width:80px">Close</button>
+      </div>
+      <div id="popup_error_msg" style="color:var(--c-alert)"></div>
+    </div>
+  </div>
+</div>
+
+<script>
+"use strict";
+
+// ============================================================
+// SETTINGS  (mirrors config.py)
+// ============================================================
+const BAUD_RATE = 115200;          // the Pico's USB serial ignores this, but the API needs a value
+const MAX_HISTORY_SEC = 1800;      // keep this much telemetry in memory (also what "Save Flight" exports)
+const LINK_LOST_SEC = 1.0;         // status turns red after this long without a packet
+const AUTO_LOG = true;             // keep every received line, for "Save Log"
+const TIME_WINDOWS = ["Show All Data", "5 seconds", "10 seconds", "30 seconds", "60 seconds", "120 seconds", "300 seconds"];
+const MAX_PLOT_POINTS = 4000;      // longer windows are decimated so drawing stays smooth
+const MAX_MESSAGES = 200;
+
+// Flight state numbers from the flight computer (lib/Telemetry/TelemetryPacket.h)
+const FLIGHT_STATES = { 0: "LAUNCHPAD", 1: "POWERED ASCENT", 2: "CRUISING", 3: "DESCENT", 4: "LANDED" };
+
+// Field names printed by the ground station ("x:1.23,y:4.56,...")
+const PLOT_KEYS = ["x", "y", "z", "alt", "vx", "vy", "vz", "ax", "ay", "az", "roll", "pitch", "yaw",
+                   "state", "nav", "highg", "baro_off", "roll_test", "sd_ok", "rssi", "snr", "lost", "rate"];
+
+// Plot grid: [title, y label, [[series key, legend label], ...]]
+const PLOTS = [
+  ["Position (N, E, D)", "m",        [["x", "X (north)"], ["y", "Y (east)"], ["z", "Z (down)"]]],
+  ["Velocity (N, E, D)", "m/s",      [["vx", "Vx"], ["vy", "Vy"], ["vz", "Vz"]]],
+  ["Altitude",           "m",        [["alt", "Altitude"]]],
+  ["Acceleration (IMU)", "g",        [["ax", "Ax"], ["ay", "Ay"], ["az", "Az"]]],
+  ["Attitude Angles",    "deg",      [["roll", "Roll"], ["pitch", "Pitch"], ["yaw", "Yaw"]]],
+  ["Radio Link",         "dBm / dB", [["rssi", "RSSI"], ["snr", "SNR"]]],
+];
+
+// Status lamps: [key, label]
+const FLAGS = [["nav", "NAV"], ["highg", "HIGH-G"], ["baro_off", "BARO OFF"], ["roll_test", "ROLL TEST"], ["sd_ok", "SD LOG"]];
+
+// Inspector columns: [label, key, unit]
+const INSPECTOR = [
+  [["X:", "x", "m"], ["Y:", "y", "m"], ["Z:", "z", "m"]],
+  [["Vx:", "vx", "m/s"], ["Vy:", "vy", "m/s"], ["Vz:", "vz", "m/s"]],
+  [["Ax:", "ax", "g"], ["Ay:", "ay", "g"], ["Az:", "az", "g"]],
+  [["Roll:", "roll", "deg"], ["Pitch:", "pitch", "deg"], ["Yaw:", "yaw", "deg"]],
+  [["Altitude:", "alt", "m"], ["Speed:", "speed", "m/s"], ["Time:", "t", "s"]],
+];
+
+// ============================================================
+// STATE
+// ============================================================
+const now = () => Date.now() / 1000;
+const S = {
+  startTime: now(),         // PC time when connected (used if the packets carry no "t")
+  launchTime: null,         // flight time (s) of launch; the time axis becomes T+ seconds
+  selectedWindow: 0,        // seconds shown, 0 = everything
+  lastPacketUnix: 0,
+  paused: false,
+  hist: {},
+  latest: {},
+  received: 0,
+  messages: [],
+  log: [],                  // raw lines since connecting: "pc_time_s,line"
+  dirty: true,
+  msgDirty: true,
+};
+["time", "t", ...PLOT_KEYS].forEach(k => S.hist[k] = []);
+["t", ...PLOT_KEYS].forEach(k => S.latest[k] = null);
+
+const $ = id => document.getElementById(id);
+const pad2 = n => String(n).padStart(2, "0");
+function stamp(d = new Date()) { return `${pad2(d.getHours())}:${pad2(d.getMinutes())}:${pad2(d.getSeconds())}`; }
+function fileStamp(d = new Date()) {
+  return `${d.getFullYear()}-${pad2(d.getMonth() + 1)}-${pad2(d.getDate())}_${pad2(d.getHours())}-${pad2(d.getMinutes())}-${pad2(d.getSeconds())}`;
+}
+function fmt(v, dec = 2) { return v === null || v === undefined || Number.isNaN(v) ? "-" : v.toFixed(dec); }
+
+function addMessage(text) {
+  S.messages.push(`[${stamp()}] ${text}`);
+  if (S.messages.length > MAX_MESSAGES) S.messages.splice(0, S.messages.length - MAX_MESSAGES);
+  S.msgDirty = true;
+}
+
+// ============================================================
+// PARSER  (mirrors serial_worker.py)
+// ============================================================
+let teleplotPending = {};
+
+function parseFields(line) {
+  const fields = {};
+  for (const part of line.split(",")) {
+    const i = part.indexOf(":");
+    if (i < 0) continue;
+    const name = part.slice(0, i).trim();
+    const raw = part.slice(i + 1).trim();
+    const v = Number(raw);
+    if (raw !== "" && !Number.isNaN(v)) fields[name] = v;
+  }
+  return fields;
+}
+
+function storePacket(fields) {
+  if (S.paused || !Object.keys(fields).length) return;
+  const t = now();
+  const h = S.hist;
+
+  // Launch = first packet that is past LAUNCHPAD: the time axis switches to T+ seconds
+  const state = fields.state;
+  if (S.launchTime === null && state !== undefined && state >= 1 && "t" in fields) {
+    S.launchTime = fields.t;
+    addMessage(`LAUNCH detected at flight time ${fields.t.toFixed(2)} s`);
+    // Move the pad data onto the same T+ axis (negative times = before launch)
+    h.time = h.t.map((tf, i) => Number.isNaN(tf) ? h.time[i] : tf - S.launchTime);
+  }
+
+  // Time axis: flight computer clock if available, else PC time since connecting
+  const ts = "t" in fields ? fields.t - (S.launchTime ?? 0) : t - S.startTime;
+
+  h.time.push(ts);
+  for (const k of ["t", ...PLOT_KEYS]) {
+    const v = fields[k];
+    h[k].push(v !== undefined ? v : NaN);
+    if (v !== undefined) S.latest[k] = v;
+  }
+  S.received++;
+  S.lastPacketUnix = t;
+
+  // Drop data older than MAX_HISTORY_SEC
+  let drop = 0;
+  while (drop < h.time.length && ts - h.time[drop] > MAX_HISTORY_SEC) drop++;
+  if (drop) for (const k in h) h[k].splice(0, drop);
+  S.dirty = true;
+}
+
+function handleLine(line) {
+  line = line.trim();
+  if (!line) return;
+  if (AUTO_LOG && link.open) S.log.push(`${now().toFixed(3)},${line}`);
+
+  if (line.startsWith("#")) { addMessage(line.replace(/^[#\s]+/, "").trim()); return; }
+
+  if (line.startsWith(">")) {          // Teleplot: one field per line, a packet ends when a name repeats
+    const fields = parseFields(line.slice(1));
+    for (const name in fields) {
+      if (name in teleplotPending) { storePacket({ ...teleplotPending }); teleplotPending = {}; }
+    }
+    Object.assign(teleplotPending, fields);
+    return;
+  }
+  storePacket(parseFields(line));
+}
+
+// ============================================================
+// LINK LAYER: Web Serial port or demo simulator
+// ============================================================
+const link = {
+  kind: null,        // "serial" | "demo" | null
+  port: null, reader: null, keepReading: false, closed: null,
+  sim: null,
+  label: "",
+  get open() { return this.kind !== null; },
+
+  async openSerial(port) {
+    await this.close();
+    await port.open({ baudRate: BAUD_RATE });
+    this.kind = "serial"; this.port = port; this.keepReading = true;
+    this.label = portLabel(port);
+    this.closed = this.readLoop();
+  },
+
+  async readLoop() {
+    const decoder = new TextDecoder();
+    let buf = "";
+    while (this.port && this.port.readable && this.keepReading) {
+      this.reader = this.port.readable.getReader();
+      try {
+        for (;;) {
+          const { value, done } = await this.reader.read();
+          if (done) break;
+          buf += decoder.decode(value, { stream: true });
+          let nl;
+          while ((nl = buf.indexOf("\n")) >= 0) {
+            handleLine(buf.slice(0, nl));
+            buf = buf.slice(nl + 1);
+          }
+          if (buf.length > 8192) buf = "";   // runaway line with no newline
+        }
+      } catch (e) {
+        if (this.keepReading) addMessage(`Serial error: ${e.message}`);
+      } finally {
+        this.reader.releaseLock();
+        this.reader = null;
+      }
+    }
+  },
+
+  openDemo() {
+    this.kind = "demo"; this.label = "DEMO (simulated)";
+    this.sim = new FlightSim(handleLine);
+  },
+
+  async close() {
+    if (this.kind === "demo") { this.sim.stop(); this.sim = null; }
+    if (this.kind === "serial") {
+      this.keepReading = false;
+      try { if (this.reader) await this.reader.cancel(); } catch {}
+      try { await this.closed; } catch {}
+      try { await this.port.close(); } catch {}
+      this.port = null;
+    }
+    this.kind = null; this.label = "";
+  },
+};
+
+function portLabel(port) {
+  const i = port.getInfo ? port.getInfo() : {};
+  if (i.usbVendorId === undefined) return "Serial port";
+  const hex = n => n.toString(16).toUpperCase().padStart(4, "0");
+  const name = i.usbVendorId === 0x2E8A ? "Raspberry Pi Pico" : "USB serial";
+  return `${name} (${hex(i.usbVendorId)}:${hex(i.usbProductId)})`;
+}
+
+// Simulated ground station: prints the same lines as Code/GroundStation (~23 packets/s, '#' info lines),
+// for a flight that lifts off by itself after 12 s on the pad.
+class FlightSim {
+  constructor(emit) {
+    this.emit = emit;
+    this.wall = 0; this.t = 312.4;          // flight computer has been up a while
+    this.state = 0; this.tLaunch = null;
+    this.x = 0; this.y = 0; this.z = 0; this.vx = 0; this.vy = 0; this.vz = 0; this.acc = 0;
+    this.lost = 0; this.rateWin = []; this.gap = 0;
+    this.timer = setInterval(() => this.step(), 43);
+    setTimeout(() => this.emit("# Ground station listening: 915.000 MHz, SF7, 250000 Hz, 4/5, sync 0x12 (48-byte packets, 18.2 ms on air)"), 0);
+  }
+  stop() { clearInterval(this.timer); }
+  step() {
+    const dt = 0.043, g = 9.81, n = s => (Math.random() - 0.5) * 2 * s;
+    this.wall += dt; this.t += dt;
+    const prev = this.state;
+
+    if (this.state === 0 && this.wall > 12) { this.state = 1; this.tLaunch = this.t; }
+    let a = 0;                                           // vertical accel (up +), m/s^2
+    if (this.state === 1) { a = 55 - g; if (this.t - this.tLaunch > 1.8) this.state = 2; }
+    else if (this.state === 2) { a = -g - 0.0015 * (-this.vz) * Math.abs(this.vz); if (-this.vz <= 0 && this.t - this.tLaunch > 3) this.state = 3; }
+    else if (this.state === 3) { a = (-10 - (-this.vz)) * 2; }
+    if (this.state >= 1 && this.state <= 3) {
+      this.vz -= a * dt;                                 // NED: vz down +
+      this.z += this.vz * dt;
+      this.vx = 4 + n(0.2); this.vy = -1.5 + n(0.2);
+      this.x += this.vx * dt; this.y += this.vy * dt;
+      if (this.state === 3 && this.z >= 0) { this.state = 4; this.z = 0; this.vz = 0; }
+    }
+    if (this.state === 4 || this.state === 0) { this.vx = this.vy = this.vz = 0; a = 0; }
+    this.acc = a;
+    if (this.state !== prev) this.emit(`# state -> ${FLIGHT_STATES[this.state]} at t = ${this.t.toFixed(1)} s`);
+
+    // Radio: random drops, plus one 2.5 s blackout during descent
+    const alt = -this.z;
+    const blackout = this.state === 3 && this.t - this.tLaunch > 20 && this.t - this.tLaunch < 22.5;
+    if (blackout || Math.random() < 0.02) {
+      this.lost++; this.gap += dt;
+      if (this.gap > LINK_LOST_SEC && this.gap - dt <= LINK_LOST_SEC) this.emit("# link lost (no packet for 1000 ms)");
+      return;
+    }
+    if (this.gap > LINK_LOST_SEC) this.emit(`# link up (0 CRC errors, 0 foreign packets so far)`);
+    this.gap = 0;
+    this.rateWin.push(this.wall);
+    while (this.rateWin.length && this.wall - this.rateWin[0] > 1) this.rateWin.shift();
+
+    const flying = this.state >= 1 && this.state <= 3;
+    const aligned = this.wall > 4;
+    const f = (k, v, d) => `${k}:${v.toFixed(d)}`;
+    this.emit([
+      f("t", this.t, 3),
+      f("x", this.x, 2), f("y", this.y, 2), f("z", this.z, 2), f("alt", alt + n(0.3), 2),
+      f("vx", this.vx, 1), f("vy", this.vy, 1), f("vz", this.vz, 1),
+      f("ax", n(0.05), 2), f("ay", n(0.05), 2), f("az", -(this.acc + g) / g + n(0.05), 2),
+      f("roll", flying ? ((this.t * 30) % 360) - 180 : n(0.3), 2), f("pitch", flying ? 85 + n(2) : 89.5 + n(0.1), 2), f("yaw", 120 + n(flying ? 3 : 0.2), 2),
+      f("state", this.state, 0), f("nav", aligned ? 1 : 0, 0), f("highg", this.state === 1 ? 1 : 0, 0),
+      f("baro_off", this.state === 1 || (this.state === 2 && -this.vz > 150) ? 1 : 0, 0),
+      f("roll_test", this.state === 2 ? 1 : 0, 0), f("sd_ok", 1, 0),
+      f("rssi", -48 - alt / 25 + n(2), 1), f("snr", 9.5 - alt / 300 + n(0.7), 1),
+      f("lost", this.lost, 0), f("rate", this.rateWin.length, 1),
+    ].join(","));
+  }
+}
+
+// ============================================================
+// CONTROLS  (mirrors ui_callbacks.py)
+// ============================================================
+function resetData() {
+  S.startTime = now();
+  S.launchTime = null;
+  for (const k in S.hist) S.hist[k].length = 0;
+  for (const k in S.latest) S.latest[k] = null;
+  S.received = 0;
+  S.dirty = true;
+  addMessage("Plots cleared, launch time reset");
+}
+
+function togglePause() {
+  S.paused = !S.paused;
+  $("btn_pause").textContent = S.paused ? "Resume Stream" : "Pause Stream";
+  $("txt_pause_indicator").classList.toggle("hidden", !S.paused);
+}
+
+function download(text, name, type) {
+  const a = document.createElement("a");
+  a.href = URL.createObjectURL(new Blob([text], { type }));
+  a.download = name;
+  a.click();
+  setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+}
+
+function exportCsv() {
+  const h = S.hist;
+  if (!h.time.length) { addMessage("Save aborted: no telemetry yet"); return; }
+  const keys = ["time", "t", ...PLOT_KEYS];
+  const rows = [["time_rel_s", "flight_time_s", ...PLOT_KEYS].join(",")];
+  for (let i = 0; i < h.time.length; i++) rows.push(keys.map(k => Number.isNaN(h[k][i]) ? "" : h[k][i]).join(","));
+  const name = `flight_telemetry_${fileStamp()}.csv`;
+  download(rows.join("\r\n") + "\r\n", name, "text/csv");
+  addMessage(`Saved ${h.time.length} packets to ${name}`);
+}
+
+function saveLog() {
+  if (!S.log.length) { addMessage("Save Log: nothing received yet"); return; }
+  const name = `telemetry_${S.logStamp || fileStamp()}.txt`;
+  download("pc_time_s,line\n" + S.log.join("\n") + "\n", name, "text/plain");
+  addMessage(`Saved ${S.log.length} lines to ${name}`);
+}
+
+// ============================================================
+// PORT MODAL
+// ============================================================
+const hasSerial = "serial" in navigator;
+
+function onConnected() {
+  S.startTime = now();
+  S.log = []; S.logStamp = fileStamp();
+  if (AUTO_LOG) addMessage("Keeping every line received; download it with Save Log");
+  addMessage(`Connected to ${link.label}`);
+  $("txt_active_port").textContent = `Port: ${link.label}`;
+  closePortModal();
+}
+
+async function openPortModal() {
+  await link.close();
+  $("txt_active_port").textContent = "Port: DISCONNECTED";
+  $("popup_error_msg").textContent = "";
+  await refreshPortList();
+  $("port_modal").classList.remove("hidden");
+}
+function closePortModal() { $("port_modal").classList.add("hidden"); }
+
+async function refreshPortList() {
+  const list = $("portList");
+  list.innerHTML = "";
+  if (!hasSerial) { $("btn_pick_port").disabled = true; return; }
+  const ports = await navigator.serial.getPorts();
+  if (ports.length) {
+    const lbl = document.createElement("div");
+    lbl.className = "label"; lbl.textContent = "Previously allowed:";
+    list.appendChild(lbl);
+  }
+  ports.forEach(p => {
+    const b = document.createElement("button");
+    b.textContent = portLabel(p);
+    b.onclick = () => connectPort(p);
+    list.appendChild(b);
+  });
+}
+
+async function connectPort(port) {
+  try {
+    await link.openSerial(port);
+    onConnected();
+  } catch (e) {
+    $("popup_error_msg").textContent = `Connection failed: ${e.message}`;
+  }
+}
+
+async function pickPort() {
+  try {
+    await connectPort(await navigator.serial.requestPort());
+  } catch (e) {
+    if (e.name !== "NotFoundError") $("popup_error_msg").textContent = `Connection failed: ${e.message}`;
+  }
+}
+
+function startDemo() {
+  link.openDemo();
+  onConnected();
+  addMessage("Demo mode: simulated ground station, lift-off in about 12 s");
+}
+
+if (hasSerial) {
+  navigator.serial.addEventListener("disconnect", e => {
+    if (link.kind === "serial" && e.target === link.port) {
+      link.close();
+      $("txt_active_port").textContent = "Port: DISCONNECTED (device removed)";
+      addMessage("Serial device disconnected");
+    }
+  });
+}
+
+// ============================================================
+// PLOTTING  (canvas; NaN = gap; padded autoscale like apply_padded_autoscale)
+// ============================================================
+const COLORS = ["#4C72B0", "#DD8452", "#55A868"];   // ImPlot "Deep" colormap
+
+function niceTicks(min, max, target) {
+  const span = max - min;
+  let step = Math.pow(10, Math.floor(Math.log10(span / target)));
+  const err = span / target / step;
+  if (err >= 7.5) step *= 10; else if (err >= 3.5) step *= 5; else if (err >= 1.5) step *= 2;
+  const ticks = [];
+  for (let v = Math.ceil(min / step) * step; v <= max + step * 1e-9; v += step) ticks.push(v);
+  return { ticks, dec: Math.max(0, -Math.floor(Math.log10(step))) };
+}
+
+function paddedRange(arrays) {
+  let lo = Infinity, hi = -Infinity;
+  for (const a of arrays) for (const v of a) { if (v < lo) lo = v; if (v > hi) hi = v; }   // NaN compares false
+  if (lo === Infinity) return [0, 1];
+  const r = hi - lo;
+  const pad = r === 0 ? (lo === 0 ? 1 : Math.abs(lo) * 0.1) : r * 0.1;
+  return [lo - pad, hi + pad];
+}
+
+function drawPlot(cv, [title, yLabel, series], t, data, xmin, xmax, xLabel) {
+  const dpr = window.devicePixelRatio || 1;
+  const W = cv.clientWidth, H = cv.clientHeight;
+  if (cv.width !== Math.round(W * dpr) || cv.height !== Math.round(H * dpr)) {
+    cv.width = Math.round(W * dpr); cv.height = Math.round(H * dpr);
+  }
+  const ctx = cv.getContext("2d");
+  ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  ctx.clearRect(0, 0, W, H);
+  ctx.font = "12px Consolas, Menlo, monospace";
+
+  const L = 60, R = 12, T = 24, B = 36;
+  const pw = W - L - R, ph = H - T - B;
+  if (pw < 20 || ph < 20) return;
+
+  const [ymin, ymax] = paddedRange(series.map(([k]) => data[k] || []));
+  if (!(xmax > xmin)) xmax = xmin + 1;
+  const X = v => L + (v - xmin) / (xmax - xmin) * pw;
+  const Y = v => T + ph - (v - ymin) / (ymax - ymin) * ph;
+
+  ctx.fillStyle = "#e6e6e6"; ctx.textAlign = "center"; ctx.textBaseline = "middle";
+  ctx.fillText(title, W / 2, 12);
+
+  ctx.fillStyle = "#121214"; ctx.fillRect(L, T, pw, ph);
+  ctx.strokeStyle = "#2a2a30"; ctx.lineWidth = 1; ctx.fillStyle = "#a0a0a0";
+  const xt = niceTicks(xmin, xmax, Math.max(2, pw / 80));
+  ctx.textAlign = "center"; ctx.textBaseline = "top";
+  for (const v of xt.ticks) {
+    const px = Math.round(X(v)) + 0.5;
+    ctx.beginPath(); ctx.moveTo(px, T); ctx.lineTo(px, T + ph); ctx.stroke();
+    ctx.fillText(v.toFixed(xt.dec), px, T + ph + 4);
+  }
+  const yt = niceTicks(ymin, ymax, Math.max(2, ph / 40));
+  ctx.textAlign = "right"; ctx.textBaseline = "middle";
+  for (const v of yt.ticks) {
+    const py = Math.round(Y(v)) + 0.5;
+    ctx.beginPath(); ctx.moveTo(L, py); ctx.lineTo(L + pw, py); ctx.stroke();
+    ctx.fillText(v.toFixed(yt.dec), L - 6, py);
+  }
+  ctx.strokeStyle = "#44444c"; ctx.strokeRect(L + 0.5, T + 0.5, pw - 1, ph - 1);
+
+  ctx.fillStyle = "#c8c8c8"; ctx.textAlign = "center"; ctx.textBaseline = "bottom";
+  ctx.fillText(xLabel, L + pw / 2, H - 3);
+  ctx.save(); ctx.translate(12, T + ph / 2); ctx.rotate(-Math.PI / 2);
+  ctx.textBaseline = "middle"; ctx.fillText(yLabel, 0, 0); ctx.restore();
+
+  ctx.save();
+  ctx.beginPath(); ctx.rect(L, T, pw, ph); ctx.clip();
+  ctx.lineWidth = 1.5; ctx.lineJoin = "round";
+  series.forEach(([k], si) => {
+    const d = data[k];
+    if (!d) return;
+    ctx.strokeStyle = COLORS[si];
+    ctx.beginPath();
+    let pen = false;
+    for (let i = 0; i < t.length; i++) {
+      const v = d[i];
+      if (Number.isNaN(v) || Number.isNaN(t[i])) { pen = false; continue; }
+      const px = X(t[i]), py = Y(v);
+      pen ? ctx.lineTo(px, py) : ctx.moveTo(px, py);
+      pen = true;
+    }
+    ctx.stroke();
+  });
+  ctx.restore();
+
+  const lw = Math.max(...series.map(([, n]) => ctx.measureText(n).width)) + 30;
+  const lh = series.length * 16 + 8;
+  ctx.fillStyle = "rgba(24,24,27,.85)"; ctx.fillRect(L + 8, T + 8, lw, lh);
+  ctx.strokeStyle = "#44444c"; ctx.strokeRect(L + 8.5, T + 8.5, lw - 1, lh - 1);
+  ctx.textAlign = "left"; ctx.textBaseline = "middle";
+  series.forEach(([, name], si) => {
+    const yy = T + 20 + si * 16;
+    ctx.fillStyle = COLORS[si]; ctx.fillRect(L + 15, yy - 5, 12, 10);
+    ctx.fillStyle = "#e6e6e6"; ctx.fillText(name, L + 33, yy);
+  });
+}
+
+// ============================================================
+// BUILD DYNAMIC PARTS
+// ============================================================
+TIME_WINDOWS.forEach(w => {
+  const o = document.createElement("option");
+  o.value = w === "Show All Data" ? 0 : parseFloat(w);
+  o.textContent = w;
+  $("sel_window").appendChild(o);
+});
+FLAGS.forEach(([key, label]) => {
+  const d = document.createElement("div");
+  d.className = "lamp"; d.id = `flag_${key}`; d.textContent = label;
+  $("lamps").appendChild(d);
+});
+const canvases = PLOTS.map(() => {
+  const p = document.createElement("div");
+  p.className = "panel plot";
+  const c = document.createElement("canvas");
+  p.appendChild(c); $("plots").appendChild(p);
+  return c;
+});
+INSPECTOR.forEach(col => {
+  const g = document.createElement("div");
+  g.className = "grp";
+  col.forEach(([label, key, unit]) => {
+    g.insertAdjacentHTML("beforeend",
+      `<span class="label">${label}</span><span class="val" id="btm_${key}"${key === "alt" ? ' style="color:var(--c-amber)"' : ""}>-</span><span class="label">${unit}</span>`);
+  });
+  $("insp").appendChild(g);
+});
+
+// ============================================================
+// FRAME LOOP  (mirrors update_gui_frame)
+// ============================================================
+function setText(id, text) { const e = $(id); if (e.textContent !== text) e.textContent = text; }
+
+function frame() {
+  const L = S.latest;
+
+  // --- Status panel ---
+  const state = L.state;
+  setText("txt_state", state === null ? "NO DATA" : (FLIGHT_STATES[Math.trunc(state)] || `UNKNOWN (${state})`));
+  setText("txt_tplus", L.t !== null && S.launchTime !== null ? fmt(L.t - S.launchTime, 1) + " s" : "-");
+  for (const [key] of FLAGS) {
+    const v = L[key];
+    let cls = "";
+    if (v !== null) {
+      if (key === "baro_off") cls = v >= 0.5 ? "red" : "";        // a warning when on
+      else if (key === "sd_ok") cls = v >= 0.5 ? "green" : "red";  // a warning when off
+      else cls = v >= 0.5 ? "green" : "";
+    }
+    const el = $(`flag_${key}`);
+    const want = "lamp" + (cls ? " " + cls : "");
+    if (el.className !== want) el.className = want;
+  }
+  setText("txt_flags_hint", L.nav !== null && L.nav < 0.5 ? "Aligning: keep the rocket still" : "");
+
+  const age = S.received ? now() - S.lastPacketUnix : null;
+  const lk = $("txt_link");
+  if (age === null) { setText("txt_link", "LINK: NO DATA"); lk.style.color = "var(--c-alert)"; }
+  else if (age > LINK_LOST_SEC) { setText("txt_link", `LINK LOST (${age.toFixed(0)} s)`); lk.style.color = "var(--c-alert)"; }
+  else { setText("txt_link", "LINK OK"); lk.style.color = "var(--c-green)"; }
+  setText("txt_rssi", fmt(L.rssi, 1) + " dBm");
+  setText("txt_snr", fmt(L.snr, 1) + " dB");
+  setText("txt_rate", fmt(L.rate, 1));
+  setText("txt_lost", fmt(L.lost, 0));
+  setText("txt_received", String(S.received));
+
+  // --- Inspector ---
+  for (const k of ["x", "y", "z", "vx", "vy", "vz", "ax", "ay", "az", "roll", "pitch", "yaw", "alt"]) setText(`btm_${k}`, fmt(L[k]));
+  const vs = [L.vx, L.vy, L.vz];
+  setText("btm_speed", vs.includes(null) ? "-" : fmt(Math.hypot(...vs)));
+  setText("btm_t", fmt(L.t, 2));
+
+  if (S.msgDirty) {
+    S.msgDirty = false;
+    $("txt_messages").textContent = S.messages.slice().reverse().join("\n");
+  }
+
+  // --- Plots ---
+  if (S.dirty) {
+    S.dirty = false;
+    const times = S.hist.time;
+    const xLabel = S.launchTime !== null ? "Time relative to launch (s)" : "Flight computer time (s)";
+    let tSlice = [], data = {}, xmin = 0, xmax = 1;
+    if (times.length) {
+      let start = 0;
+      if (S.selectedWindow) {
+        const cutoff = times[times.length - 1] - S.selectedWindow;
+        start = times.findIndex(t => t >= cutoff);
+        if (start < 0) start = 0;
+      }
+      const step = Math.max(1, Math.floor((times.length - start) / MAX_PLOT_POINTS));
+      const take = a => { const out = []; for (let i = start; i < a.length; i += step) out.push(a[i]); return out; };
+      tSlice = take(times);
+      for (const k of PLOT_KEYS) data[k] = take(S.hist[k]);
+      xmin = tSlice[0]; xmax = tSlice[tSlice.length - 1];
+    }
+    PLOTS.forEach((p, i) => drawPlot(canvases[i], p, tSlice, data, xmin, xmax, xLabel));
+  }
+  requestAnimationFrame(frame);
+}
+
+// ============================================================
+// WIRING
+// ============================================================
+$("btn_reset").onclick = resetData;
+$("btn_pause").onclick = togglePause;
+$("btn_save").onclick = exportCsv;
+$("btn_save_log").onclick = saveLog;
+$("btn_change_port").onclick = openPortModal;
+$("sel_window").onchange = e => { S.selectedWindow = Number(e.target.value); S.dirty = true; };
+$("btn_pick_port").onclick = pickPort;
+$("btn_demo").onclick = startDemo;
+$("btn_port_close").onclick = closePortModal;
+document.addEventListener("keydown", e => { if (e.key === "Escape") closePortModal(); });
+window.addEventListener("resize", () => S.dirty = true);
+window.addEventListener("beforeunload", e => {
+  if (S.log.length || S.hist.time.length) { e.preventDefault(); e.returnValue = ""; }
+});
+
+if (!hasSerial) $("unsupported").classList.remove("hidden");
+openPortModal();
+requestAnimationFrame(frame);
+</script>
+</body>
+</html>

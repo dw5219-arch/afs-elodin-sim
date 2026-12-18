@@ -1,0 +1,55 @@
+# Builds the web version of the CSV Viewer (CSV Viewer/build_web.py) and publishes it to GitHub Pages,
+# with the web Ground Station Display (GroundStationDisplay/web) at /ground-station/,
+# on every push to master that touches either one or the firmware's log columns.
+# One-time setup: repo Settings > Pages > Source: "GitHub Actions".
+name: CSV Viewer web
+
+on:
+  push:
+    branches: [master]
+    paths:
+      - "CSV Viewer/afs_core/**"
+      - "CSV Viewer/web/**"
+      - "CSV Viewer/build_web.py"
+      - "GroundStationDisplay/web/**"
+      - "Code/MainSoftware/Main/src/**"
+      - ".github/workflows/csv-viewer-pages.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+concurrency:
+  group: pages
+  cancel-in-progress: true
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Build web/dist
+        working-directory: CSV Viewer
+        run: |
+          pip install numpy
+          python build_web.py
+      - name: Add the Ground Station Display at /ground-station/
+        run: cp -r GroundStationDisplay/web "CSV Viewer/web/dist/ground-station"
+      - uses: actions/configure-pages@v5
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: CSV Viewer/web/dist
+  deploy:
+    needs: build
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - id: deployment
+        uses: actions/deploy-pages@v4

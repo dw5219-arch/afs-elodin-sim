@@ -1,0 +1,7 @@
+{
+    "claudeCode.useCtrlEnterToSend": true,
+    "liveServer.settings.port": 5501,
+    "liveServer.settings.root": "/web/dist",
+    "liveServer.settings.file": "index.html",
+    "liveServer.settings.wait": 400
+}

@@ -1,0 +1,12 @@
+# Driver libraries. Each one is independent; link only the ones you need.
+add_subdirectory(ICM45686)
+add_subdirectory(MS5611)
+add_subdirectory(MMC5983MA)
+add_subdirectory(KX134)
+add_subdirectory(TMP117)
+add_subdirectory(INA219)
+add_subdirectory(SDCard)
+add_subdirectory(FreeRTOS)
+add_subdirectory(EKF)
+add_subdirectory(RFM95W)
+add_subdirectory(Telemetry)

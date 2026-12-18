@@ -1,0 +1,24 @@
+{
+    "version": "2.0.0",
+    "tasks": [
+        {
+            "label": "Web viewer: build + watch",
+            "type": "shell",
+            "command": "py",
+            "args": ["build_web.py", "--watch"],
+            "options": {"cwd": "${workspaceFolder}"},
+            "isBackground": true,
+            "problemMatcher": [],
+            "presentation": {"reveal": "silent", "panel": "dedicated"}
+        },
+        {
+            "label": "Web viewer: build once",
+            "type": "shell",
+            "command": "py",
+            "args": ["build_web.py"],
+            "options": {"cwd": "${workspaceFolder}"},
+            "problemMatcher": [],
+            "group": "build"
+        }
+    ]
+}
