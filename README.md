@@ -168,4 +168,4 @@ board's own velocity was corrupted by the magnetometer).
 
 1. Wider ranges: harder knocks near ignition, longer waits, bigger rail tilt.
 2. A landing model checked against Flight 2's touchdown.
-3. Watch a run in the Elodin editor (needs the `elodin` CLI).
+3. Simulate more than just the launch
